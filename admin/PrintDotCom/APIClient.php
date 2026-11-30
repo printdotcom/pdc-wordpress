@@ -492,6 +492,69 @@ class APIClient {
 	}
 
 	/**
+	 * Formats a WooCommerce shipping address to match the Print.com API structure.
+	 *
+	 * WooCommerce stores street and house number together in address_1, Print.com
+	 * expects the house number in its own field.
+	 *
+	 * @since 1.5.1
+	 *
+	 * @param \WC_Order $order            The WooCommerce order.
+	 * @param array     $shipping_address The WooCommerce shipping address array.
+	 * @return array Address for the Print.com API.
+	 */
+	private function prepare_shipping_address( $order, $shipping_address ) {
+		$address_1    = trim( preg_replace( '/\s+/', ' ', $shipping_address['address_1'] ?? '' ) );
+		$address_2    = trim( preg_replace( '/\s+/', ' ', $shipping_address['address_2'] ?? '' ) );
+		$street       = $address_1;
+		$house_number = '';
+
+		// A house number, optionally with an addition or range: 23, 18a, 12 bis, 12-14, 5/2.
+		$number = '\d+(?:\s?[a-z]{1,3})?(?:\s?[-\/]\s?\w+)*';
+
+		if ( preg_match( '/^(.+?)[\s,]+(' . $number . ')$/iu', $address_1, $matches ) ) {
+			// Street first: "Mariaplaats 23".
+			$street       = $matches[1];
+			$house_number = $matches[2];
+		} elseif ( preg_match( '/^(\d+[a-z]{0,2}(?:[-\/]\w+)?)[\s,]+(.+)$/iu', $address_1, $matches ) ) {
+			// House number first: "23 Mariaplaats".
+			$street       = $matches[2];
+			$house_number = $matches[1];
+		} elseif ( preg_match( '/^' . $number . '$/iu', $address_2 ) ) {
+			// House number on the second address line.
+			$house_number = $address_2;
+			$address_2    = '';
+		}
+
+		// Print.com allows 16 characters, anything longer is not a house number.
+		if ( strlen( $house_number ) > 16 ) {
+			$street       = $address_1;
+			$house_number = '';
+		}
+
+		$address = array(
+			'email'       => $order->get_billing_email(),
+			'city'        => $shipping_address['city'],
+			'country'     => $shipping_address['country'],
+			'firstName'   => $shipping_address['first_name'],
+			'lastName'    => $shipping_address['last_name'],
+			'companyName' => $shipping_address['company'],
+			'postcode'    => $shipping_address['postcode'],
+			'fullstreet'  => $street,
+			'telephone'   => $shipping_address['phone'],
+		);
+
+		if ( '' !== $house_number ) {
+			$address['houseNumber'] = $house_number;
+		}
+		if ( '' !== $address_2 ) {
+			$address['extraAddressLine'] = $address_2;
+		}
+
+		return $address;
+	}
+
+	/**
 	 * Prepares a single order item for the Print.com API request.
 	 *
 	 * Fetches the preset configuration, merges it with the order item data,
@@ -517,17 +580,7 @@ class APIClient {
 			$preset->set_copies( $order_item->get_quantity() );
 		}
 
-		$shipping_address_payload = array(
-			'email'       => $order->get_billing_email(),
-			'city'        => $shipping_address['city'],
-			'country'     => $shipping_address['country'],
-			'firstName'   => $shipping_address['first_name'],
-			'lastName'    => $shipping_address['last_name'],
-			'companyName' => $shipping_address['company'],
-			'postcode'    => $shipping_address['postcode'],
-			'fullstreet'  => $shipping_address['address_1'],
-			'telephone'   => $shipping_address['phone'],
-		);
+		$shipping_address_payload = $this->prepare_shipping_address( $order, $shipping_address );
 
 		$order_item_shipment = array(
 			array(
