@@ -3,8 +3,8 @@ Contributors: printdotcom
 Donate link: https://print.com
 Tags: woocommerce
 Requires at least: 3.4
-Tested up to: 7.1
-Stable tag: 1.5.0
+Tested up to: 7.2
+Stable tag: 1.6.0
 License: GPLv2 or later
 License URI: http://www.gnu.org/licenses/gpl-2.0.html
 
@@ -39,6 +39,12 @@ Unfortunately we cannot store prices as they change every week. This might be a 
 We have a more information in our knowledge base at https://knowledge.print.com/nl/helpcenter/solutions#print-on-demand-plugin-woocommerce.
 
 == Changelog ==
+
+= 1.6.0 =
+
+* support for WordPress 7.2
+* fix: house number is sent to Print.com in its own field instead of inside the street
+* fix: second address line is sent to Print.com as extra address line
 
 = 1.5.0 =
 
