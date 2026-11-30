@@ -318,6 +318,10 @@ class Test_APIClient extends TestCase {
 		$this->assertEquals( 2, $accessory['shipments'][0]['copies'] );
 		$this->assertEquals( 'buyer@example.com', $accessory['shipments'][0]['address']['email'] );
 		$this->assertEquals( 'Amsterdam', $accessory['shipments'][0]['address']['city'] );
+		$this->assertEquals( 'Keizersgracht', $accessory['shipments'][0]['address']['fullstreet'] );
+		$this->assertEquals( '1', $accessory['shipments'][0]['address']['houseNumber'] );
+		$this->assertEquals( 'Keizersgracht', $result['shipments'][0]['address']['fullstreet'] );
+		$this->assertEquals( '1', $result['shipments'][0]['address']['houseNumber'] );
 
 		putenv( 'PDC_POD_API_BASE_URL' );
 		putenv( 'PDC_POD_API_KEY' );
@@ -455,6 +459,83 @@ class Test_APIClient extends TestCase {
 		$result = $client->purchase_order_items( $order, [], [] );
 
 		$this->assertTrue( in_array( $result->get_error_code(), [ 'pdc_request_timeout', 'pdc_purchase_timeout' ], true ) );
+
+		putenv( 'PDC_POD_API_BASE_URL' );
+		putenv( 'PDC_POD_API_KEY' );
+	}
+
+	/**
+	 * Addresses as WooCommerce stores them, and the Print.com address they must become.
+	 *
+	 * @since 1.5.1
+	 *
+	 * @return array
+	 */
+	public function shipping_address_provider() {
+		return [
+			'house number after the street'       => [ 'Keizersgracht 1', '', 'Keizersgracht', '1', null ],
+			'house number before the street'      => [ '23 Mariaplaats', '', 'Mariaplaats', '23', null ],
+			'house number with addition'          => [ 'Teugseweg 18a', '', 'Teugseweg', '18a', null ],
+			'house number with spaced addition'   => [ 'Dorpsstraat 12 bis', '', 'Dorpsstraat', '12 bis', null ],
+			'house number range'                  => [ 'Hoofdstraat 12-14', '', 'Hoofdstraat', '12-14', null ],
+			'number in the street name'           => [ 'Plein 1945 12', '', 'Plein 1945', '12', null ],
+			'ordinal in the street name'          => [ '1e Helmersstraat 12', '', '1e Helmersstraat', '12', null ],
+			'leading number with letter'          => [ '221B Baker Street', '', 'Baker Street', '221B', null ],
+			'leading number, multi word street'   => [ '12 rue de la Paix', '', 'rue de la Paix', '12', null ],
+			'comma separated'                     => [ 'Mariaplaats, 23', '', 'Mariaplaats', '23', null ],
+			'house number in the second line'     => [ 'Mariaplaats', '23', 'Mariaplaats', '23', null ],
+			'second line is extra info'           => [ 'Mariaplaats 23', '2nd floor', 'Mariaplaats', '23', '2nd floor' ],
+			'no house number at all'              => [ 'Postbus', '', 'Postbus', null, null ],
+			'no house number, extra info'         => [ 'Het Kasteel', 'Poortgebouw', 'Het Kasteel', null, 'Poortgebouw' ],
+			'surrounding whitespace'              => [ '  Mariaplaats  23 ', '', 'Mariaplaats', '23', null ],
+		];
+	}
+
+	/**
+	 * Print.com expects the house number in its own field, WooCommerce stores
+	 * street and house number together in address_1.
+	 *
+	 * @since 1.5.1
+	 *
+	 * @dataProvider shipping_address_provider
+	 *
+	 * @param string      $address_1        WooCommerce address line 1.
+	 * @param string      $address_2        WooCommerce address line 2.
+	 * @param string      $expected_street  Expected fullstreet.
+	 * @param string|null $expected_number  Expected houseNumber, null when absent.
+	 * @param string|null $expected_extra   Expected extraAddressLine, null when absent.
+	 */
+	public function test_prepare_shipping_address_separates_house_number( $address_1, $address_2, $expected_street, $expected_number, $expected_extra ) {
+		putenv( 'PDC_POD_API_BASE_URL=https://testapi.print.com' );
+		putenv( 'PDC_POD_API_KEY=fake-key' );
+
+		$order = \Mockery::mock( 'WC_Order' );
+		$order->shouldReceive( 'get_billing_email' )->andReturn( 'buyer@example.com' );
+
+		$client     = new APIClient();
+		$reflection = new \ReflectionMethod( APIClient::class, 'prepare_shipping_address' );
+		$reflection->setAccessible( true );
+		$result = $reflection->invoke(
+			$client,
+			$order,
+			[
+				'city'       => 'Utrecht',
+				'country'    => 'NL',
+				'first_name' => 'John',
+				'last_name'  => 'Doe',
+				'company'    => '',
+				'postcode'   => '3511 LK',
+				'address_1'  => $address_1,
+				'address_2'  => $address_2,
+				'phone'      => '+31612345678',
+			]
+		);
+
+		$this->assertSame( $expected_street, $result['fullstreet'] );
+		$this->assertSame( $expected_number, $result['houseNumber'] ?? null );
+		$this->assertSame( $expected_extra, $result['extraAddressLine'] ?? null );
+		$this->assertSame( 'buyer@example.com', $result['email'] );
+		$this->assertSame( 'Utrecht', $result['city'] );
 
 		putenv( 'PDC_POD_API_BASE_URL' );
 		putenv( 'PDC_POD_API_KEY' );
