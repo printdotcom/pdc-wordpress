@@ -42,7 +42,11 @@ class Test_Webhook extends TestCase
         // The 'none' log level keeps the logger from writing files.
         WP_Mock::userFunction('get_option', array('return' => 'none'));
         WP_Mock::userFunction('__', array('return_arg' => 0));
-        WP_Mock::userFunction('wp_cache_set', array('return' => true));
+        WP_Mock::userFunction('sanitize_text_field', array('return_arg' => 0));
+        WP_Mock::userFunction('esc_url', array('return_arg' => 0));
+        WP_Mock::userFunction('esc_html', array('return' => function ($text) {
+            return htmlspecialchars($text, ENT_QUOTES);
+        }));
     }
 
     public function tearDown(): void
@@ -68,7 +72,6 @@ class Test_Webhook extends TestCase
      */
     private function mock_wpdb(array $order_item_ids)
     {
-        WP_Mock::userFunction('wp_cache_get', array('return' => false));
         $wpdb = \Mockery::mock('wpdb');
         $wpdb->prefix = 'wp_';
         $wpdb->shouldReceive('prepare')->andReturn('SQL');
@@ -115,23 +118,39 @@ class Test_Webhook extends TestCase
         $this->assertSame('production', \WC_Order_Item_Product::$saved_meta[42]['_pdc-pod_order_item_status']);
     }
 
-    public function test_cached_order_item_id_skips_the_query()
+    /**
+     * @dataProvider tracking_codes
+     */
+    public function test_shipment_note_escapes_the_tracking_code($payload, $expected_note, $expected_meta)
     {
-        WP_Mock::userFunction('wp_cache_get', array(
-            'args' => array('6000012345-1', '_pdc-pod_order_item_number'),
-            'return' => 42,
-        ));
-        $wpdb = \Mockery::mock('wpdb');
-        $wpdb->shouldNotReceive('get_results');
-        $GLOBALS['wpdb'] = $wpdb;
-        \WC_Order_Item_Product::$orders[42] = $this->mock_order('Item is being produced at Print.com.');
+        $this->mock_wpdb(array(42));
+        \WC_Order_Item_Product::$orders[42] = $this->mock_order($expected_note);
 
         $this->admin_core()->pdc_order_webhook($this->request(array(
-            'event_type' => 'ORDER_STATUS_CHANGED',
-            'payload' => array('order_item_number' => '6000012345-1', 'status' => 'ACCEPTEDBYSUPPLIER'),
+            'event_type' => 'SHIPMENT_CREATED',
+            'payload' => array_merge(array('order_item_number' => '6000012345-1'), $payload),
         )));
 
-        $this->assertSame('production', \WC_Order_Item_Product::$saved_meta[42]['_pdc-pod_order_item_status']);
+        $this->assertSame('shipped', \WC_Order_Item_Product::$saved_meta[42]['_pdc-pod_order_item_status']);
+        $this->assertSame($expected_meta, \WC_Order_Item_Product::$saved_meta[42]['_pdc-pod_order_item_tnt_url']);
+    }
+
+    public function tracking_codes()
+    {
+        return array(
+            'not a web address' => array(
+                array('tracking_code' => '<b>3SABC</b>'),
+                'Item has been shipped by Print.com. Track & Trace code: &lt;b&gt;3SABC&lt;/b&gt;.',
+                '<b>3SABC</b>',
+            ),
+            'script scheme' => array(
+                array('tracking_code' => 'javascript:alert(1)'),
+                'Item has been shipped by Print.com. Track & Trace code: javascript:alert(1).',
+                'javascript:alert(1)',
+            ),
+            'missing' => array(array(), 'Item has been shipped by Print.com.', ''),
+            'not a string' => array(array('tracking_code' => array('a' => 'b')), 'Item has been shipped by Print.com.', ''),
+        );
     }
 
     /**
@@ -174,7 +193,10 @@ class Test_Webhook extends TestCase
         $this->assertSame(array(), \WC_Order_Item_Product::$saved_meta);
     }
 
-    public function test_shipment_without_order_item_number_is_ignored()
+    /**
+     * @dataProvider invalid_order_item_numbers
+     */
+    public function test_shipment_without_valid_order_item_number_is_ignored($payload)
     {
         $wpdb = \Mockery::mock('wpdb');
         $wpdb->shouldNotReceive('get_results');
@@ -182,11 +204,23 @@ class Test_Webhook extends TestCase
 
         $result = $this->admin_core()->pdc_order_webhook($this->request(array(
             'event_type' => 'SHIPMENT_CREATED',
-            'payload' => array('tracking_code' => 'x'),
+            'payload' => $payload,
         )));
 
         $this->assertNull($result);
         $this->assertSame(array(), \WC_Order_Item_Product::$saved_meta);
+    }
+
+    public function invalid_order_item_numbers()
+    {
+        return array(
+            'missing' => array(array('tracking_code' => 'x')),
+            'empty' => array(array('order_item_number' => '')),
+            'object' => array(array('order_item_number' => array('a' => 'b'))),
+            'list' => array(array('order_item_number' => array('6000012345-1'))),
+            'too long' => array(array('order_item_number' => str_repeat('6', 65))),
+            'no payload' => array(null),
+        );
     }
 
     public function test_body_that_is_not_an_event_is_rejected()
