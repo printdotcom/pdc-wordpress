@@ -42,6 +42,14 @@ class AdminCore {
 	const AUTO_PURCHASE_HOOK = 'pdc_pod_auto_purchase_order';
 
 	/**
+	 * Longest Print.com order item number a webhook may name, ex. 6000012345-1.
+	 *
+	 * @since 1.6.1
+	 * @var int
+	 */
+	const MAX_ORDER_ITEM_NUMBER_LENGTH = 64;
+
+	/**
 	 * Print.com API client instance.
 	 *
 	 * @since 1.0.0
@@ -1100,7 +1108,8 @@ class AdminCore {
 		);
 
 		if ( ! is_object( $body ) || ! isset( $body->event_type ) ) {
-			Logger::log( 'webhook body is not a valid event', 'error', array( 'body' => $request->get_body() ) );
+			// Anyone can post here, so this is not an error of the shop and only a part of the body is kept.
+			Logger::log( 'webhook body is not a valid event', 'debug', array( 'body' => substr( $request->get_body(), 0, 500 ) ) );
 			return new \WP_Error( 'pdc_invalid_webhook', 'Invalid webhook body.', array( 'status' => 400 ) );
 		}
 
@@ -1164,20 +1173,45 @@ class AdminCore {
 
 		list( $order_item, $order ) = $found;
 
-		$tracking_url = isset( $payload->tracking_code ) ? (string) $payload->tracking_code : '';
+		$tracking_code = isset( $payload->tracking_code ) && is_string( $payload->tracking_code )
+			? sanitize_text_field( $payload->tracking_code )
+			: '';
 
-		$order_item->update_meta_data( $this->get_meta_key( 'order_item_tnt_url' ), $tracking_url );
+		$order_item->update_meta_data( $this->get_meta_key( 'order_item_tnt_url' ), $tracking_code );
 		$order_item->update_meta_data( $this->get_meta_key( 'order_item_status' ), 'shipped' );
 		$order_item->save();
 
-		$note = sprintf(
+		$order->add_order_note( $this->get_shipped_note( $tracking_code ) );
+		$order->save();
+	}
+
+	/**
+	 * Builds the order note for a shipped item.
+	 * The track & trace code is optional, and only becomes a link when it is a web address.
+	 *
+	 * @since 1.6.1
+	 * @param string $tracking_code Track & trace code or URL from the webhook, may be empty.
+	 * @return string
+	 */
+	private function get_shipped_note( string $tracking_code ) {
+		if ( '' === $tracking_code ) {
+			return __( 'Item has been shipped by Print.com.', 'pdc-pod' );
+		}
+
+		if ( ! preg_match( '#^https?://#i', $tracking_code ) ) {
+			return sprintf(
+				// translators: placeholder is the track & trace code.
+				__( 'Item has been shipped by Print.com. Track & Trace code: %s.', 'pdc-pod' ),
+				esc_html( $tracking_code )
+			);
+		}
+
+		return sprintf(
 			// translators: placeholder is a URL to the track & trace page.
 			__( 'Item has been shipped by Print.com. Track & Trace code: <a href="%1$s">%2$s</a>.', 'pdc-pod' ),
-			$tracking_url,
-			$tracking_url,
+			esc_url( $tracking_code ),
+			esc_html( $tracking_code )
 		);
-		$order->add_order_note( $note );
-		$order->save();
 	}
 
 	/**
@@ -1189,12 +1223,18 @@ class AdminCore {
 	 * @return bool
 	 */
 	private function validate_webhook_payload( $payload ) {
-		if ( ! is_object( $payload ) || empty( $payload->order_item_number ) ) {
-			Logger::log( 'expected order item number in webhook payload', 'error', array( 'payload' => $payload ) );
-			return false;
+		$order_item_number = is_object( $payload ) && isset( $payload->order_item_number ) ? $payload->order_item_number : null;
+
+		$is_valid = ( is_string( $order_item_number ) || is_int( $order_item_number ) )
+			&& '' !== (string) $order_item_number
+			&& strlen( (string) $order_item_number ) <= self::MAX_ORDER_ITEM_NUMBER_LENGTH;
+
+		if ( ! $is_valid ) {
+			// The payload is left out of the log, anyone can post here and it can be of any size.
+			Logger::log( 'expected order item number in webhook payload', 'error' );
 		}
 
-		return true;
+		return $is_valid;
 	}
 
 	/**
@@ -1241,14 +1281,8 @@ class AdminCore {
 	private function get_order_item_id_by_order_item_number( $pdc_order_item_number ) {
 		global $wpdb;
 
-		$cache_group = $this->get_meta_key( 'order_item_number' );
-
-		$order_item_id = wp_cache_get( $pdc_order_item_number, $cache_group );
-		if ( ! empty( $order_item_id ) ) {
-			return (int) $order_item_id;
-		}
-
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery
+		// Not cached: a webhook looks an item up once, and a cached ID would outlive a deleted item.
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
 		$results = $wpdb->get_results(
 			$wpdb->prepare(
 				"
@@ -1257,7 +1291,7 @@ class AdminCore {
 				JOIN {$wpdb->prefix}woocommerce_order_itemmeta AS im ON i.order_item_id = im.order_item_id
 				WHERE im.meta_key = %s AND im.meta_value = %s
 				",
-				$cache_group,
+				$this->get_meta_key( 'order_item_number' ),
 				$pdc_order_item_number
 			)
 		);
@@ -1266,10 +1300,7 @@ class AdminCore {
 			return null;
 		}
 
-		$order_item_id = (int) $results[0]->order_item_id;
-		wp_cache_set( $pdc_order_item_number, $order_item_id, $cache_group );
-
-		return $order_item_id;
+		return (int) $results[0]->order_item_id;
 	}
 
 	/**
