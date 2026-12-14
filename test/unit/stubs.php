@@ -38,6 +38,20 @@ if ( ! class_exists( 'WC_Order_Item_Product' ) ) {
 		private $meta = array();
 
 		/**
+		 * Orders returned by get_order(), keyed by order item ID. Set by tests.
+		 *
+		 * @var array
+		 */
+		public static $orders = array();
+
+		/**
+		 * Meta of every saved item, keyed by order item ID. Read by tests.
+		 *
+		 * @var array
+		 */
+		public static $saved_meta = array();
+
+		/**
 		 * Constructor.
 		 *
 		 * @param int    $id   Order item ID.
@@ -106,11 +120,21 @@ if ( ! class_exists( 'WC_Order_Item_Product' ) ) {
 		}
 
 		/**
-		 * Persists the item. A no-op in tests.
+		 * Persists the item by recording its meta in $saved_meta.
 		 *
 		 * @return void
 		 */
 		public function save() {
+			self::$saved_meta[ $this->id ] = $this->meta;
+		}
+
+		/**
+		 * The order this item belongs to, as set in $orders.
+		 *
+		 * @return object|false
+		 */
+		public function get_order() {
+			return isset( self::$orders[ $this->id ] ) ? self::$orders[ $this->id ] : false;
 		}
 
 		/**

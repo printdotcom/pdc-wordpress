@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- the shipment webhook no longer fails with a server error, the order note with the track & trace code is added again
+- a webhook for an order item the shop does not know is logged and ignored instead of failing with a server error
+- a webhook body that is not an event is rejected with a 400
+- the order item lookup for webhooks is cached under the right key
+
 ## [1.6.0]
 
 ### Changed
