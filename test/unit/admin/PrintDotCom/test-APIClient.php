@@ -369,6 +369,68 @@ class Test_APIClient extends TestCase {
 	}
 
 	/**
+	 * Tests that purchase_order_items sends the approval decision of each item to Print.com.
+	 *
+	 * @since 1.7.0
+	 */
+	public function test_purchase_order_items_sends_approve_design_per_item() {
+		putenv( 'PDC_POD_API_BASE_URL=https://testapi.print.com' );
+		putenv( 'PDC_POD_API_KEY=fake-key' );
+
+		$preset_body = '{"id":"preset-id-123","sku":"poster-a4","title":{"en":"A4 Poster"},"configuration":{"copies":1}}';
+		$order_body  = null;
+
+		WP_Mock::userFunction( 'wp_remote_request', [
+			'return' => function ( $url, $args ) use ( &$order_body ) {
+				if ( 'POST' === $args['method'] ) {
+					$order_body = is_string( $args['body'] ) ? json_decode( $args['body'], true ) : $args['body'];
+				}
+				return [];
+			},
+		] );
+		WP_Mock::userFunction( 'is_wp_error', [ 'return' => false ] );
+		WP_Mock::userFunction( 'wp_remote_retrieve_response_code', [ 'return' => 200 ] );
+		WP_Mock::userFunction( 'wp_remote_retrieve_body', [ 'return' => $preset_body ] );
+		WP_Mock::userFunction( 'wp_json_encode', [ 'return' => function ( $data ) {
+			return json_encode( $data );
+		} ] );
+		WP_Mock::userFunction( 'rest_url', [ 'return' => 'https://shop.test/wp-json/pdc/v1/orders/webhook' ] );
+		WP_Mock::userFunction( 'add_query_arg', [ 'return' => 'https://shop.test/webhook' ] );
+		WP_Mock::userFunction( 'esc_url_raw', [ 'return_arg' => 0 ] );
+
+		$order = \Mockery::mock( 'WC_Order' );
+		$order->shouldReceive( 'get_id' )->andReturn( 77 );
+		$order->shouldReceive( 'get_billing_email' )->andReturn( 'buyer@example.com' );
+		$order->shouldReceive( 'get_address' )->andReturn( [
+			'city'       => 'Amsterdam',
+			'country'    => 'NL',
+			'first_name' => 'John',
+			'last_name'  => 'Doe',
+			'company'    => '',
+			'postcode'   => '1000 AA',
+			'address_1'  => 'Keizersgracht 1',
+			'phone'      => '+31612345678',
+		] );
+
+		$items = [];
+		foreach ( [ 1 => true, 2 => false ] as $item_id => $approve_design ) {
+			$items[] = [
+				'order_item'        => new \WC_Order_Item_Product( $item_id ),
+				'pdc_pod_preset_id' => 'preset-id-123',
+				'pdc_pod_pdf_url'   => 'https://example.com/file.pdf',
+				'approve_design'    => $approve_design,
+			];
+		}
+
+		( new APIClient() )->purchase_order_items( $order, $items );
+
+		$this->assertSame( [ true, false ], array_column( $order_body['items'], 'approveDesign' ) );
+
+		putenv( 'PDC_POD_API_BASE_URL' );
+		putenv( 'PDC_POD_API_KEY' );
+	}
+
+	/**
 	 * Tests that prepare_order_item excludes the 'accessories' key when
 	 * the preset has no _accessories configured.
 	 *
