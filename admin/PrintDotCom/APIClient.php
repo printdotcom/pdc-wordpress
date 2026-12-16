@@ -568,9 +568,10 @@ class APIClient {
 	 * @param string                 $pdc_pod_pdf_url    The PDF URL for the print item.
 	 * @param array                  $shipping_address   The WooCommerce shipping address array.
 	 * @param array                  $purchase_args      Configuration arguments (e.g., use_preset_copies).
+	 * @param bool                   $approve_design     Whether Print.com may produce the design without manual approval.
 	 * @return array|\WP_Error Prepared item array or WP_Error on failure.
 	 */
-	private function prepare_order_item( $order, $order_item, $pdc_pod_preset_id, $pdc_pod_pdf_url, $shipping_address, $purchase_args ) {
+	private function prepare_order_item( $order, $order_item, $pdc_pod_preset_id, $pdc_pod_pdf_url, $shipping_address, $purchase_args, $approve_design = true ) {
 		$preset = $this->get_preset_by_id( $pdc_pod_preset_id );
 		if ( is_wp_error( $preset ) ) {
 			return $preset;
@@ -593,7 +594,7 @@ class APIClient {
 			'sku'               => $preset->sku,
 			'fileUrl'           => $pdc_pod_pdf_url,
 			'options'           => $preset->configuration,
-			'approveDesign'     => true,
+			'approveDesign'     => $approve_design,
 			'customerReference' => $order_item->get_id(),
 			'shipments'         => $order_item_shipment,
 		);
@@ -635,6 +636,7 @@ class APIClient {
 	 *      \WC_Order_Item_Product $order_item         The WooCommerce order item.
 	 *      string                 $pdc_pod_pdf_url The PDF URL for the print item.
 	 *      string                 $pdc_pod_preset_id  The Print.com preset ID.
+	 *      bool                   $approve_design  Whether to approve the design automatically. Default true.
 	 * @param array     $purchase_args {
 	 *     Optional. Arguments for customizing the purchase behavior.
 	 *
@@ -672,7 +674,8 @@ class APIClient {
 				$item['pdc_pod_preset_id'],
 				$item['pdc_pod_pdf_url'],
 				$shipping_address,
-				$purchase_args
+				$purchase_args,
+				$item['approve_design'] ?? true
 			);
 
 			if ( is_wp_error( $prepare_result ) ) {

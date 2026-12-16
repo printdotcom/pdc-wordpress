@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- setting to approve designs automatically or manually at Print.com, with an override per product
+
 ### Fixed
 
 - the shipment webhook no longer fails with a server error, the order note with the track & trace code is added again

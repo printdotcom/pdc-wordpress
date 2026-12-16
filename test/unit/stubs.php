@@ -52,6 +52,20 @@ if ( ! class_exists( 'WC_Order_Item_Product' ) ) {
 		public static $saved_meta = array();
 
 		/**
+		 * Product IDs keyed by order item ID. Set by tests.
+		 *
+		 * @var array
+		 */
+		public static $product_ids = array();
+
+		/**
+		 * Variation IDs keyed by order item ID. Set by tests.
+		 *
+		 * @var array
+		 */
+		public static $variation_ids = array();
+
+		/**
 		 * Constructor.
 		 *
 		 * @param int    $id   Order item ID.
@@ -147,21 +161,21 @@ if ( ! class_exists( 'WC_Order_Item_Product' ) ) {
 		}
 
 		/**
-		 * Variation ID. Always 0 so preset lookups do not fall back to post meta.
+		 * Variation ID. 0 unless set in $variation_ids, so preset lookups do not fall back to post meta.
 		 *
 		 * @return int
 		 */
 		public function get_variation_id() {
-			return 0;
+			return isset( self::$variation_ids[ $this->id ] ) ? self::$variation_ids[ $this->id ] : 0;
 		}
 
 		/**
-		 * Product ID. Always 0 so preset lookups do not fall back to post meta.
+		 * Product ID. 0 unless set in $product_ids, so preset lookups do not fall back to post meta.
 		 *
 		 * @return int
 		 */
 		public function get_product_id() {
-			return 0;
+			return isset( self::$product_ids[ $this->id ] ) ? self::$product_ids[ $this->id ] : 0;
 		}
 	}
 }
