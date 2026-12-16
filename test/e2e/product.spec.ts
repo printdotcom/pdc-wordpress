@@ -15,6 +15,25 @@ test.describe('product', () => {
     await expect(page.getByTestId('pdc-preset-id')).toHaveValue('flyers_a5');
   });
 
+  test('can override the design approval for a product', async ({ page }) => {
+    const productURL = '/wp-admin/post.php?post=14&action=edit';
+    const approveDesign = page.getByTestId('pdc-approve-design');
+
+    await page.goto(productURL);
+    await expect(approveDesign).toHaveValue('');
+
+    // The empty value resets the product to the global default.
+    for (const value of ['manual', '']) {
+      await page.locator('a[href="#pdc_product_data_tab"]').click();
+      await approveDesign.selectOption(value);
+      await page.getByRole('button', { name: 'Update' }).click();
+      await expect(page.getByText('Product updated.')).toBeVisible();
+
+      await page.goto(productURL);
+      await expect(approveDesign).toHaveValue(value);
+    }
+  });
+
   test('can configure a PDF for a product', async ({ page }) => {
     await setSettings(page, {
       apikey: 'test_key_12345',

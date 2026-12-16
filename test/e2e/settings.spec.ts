@@ -124,6 +124,22 @@ test.describe('Settings Page', () => {
       await expect(page.getByTestId('pdc-pod-use_preset_copies')).toBeChecked();
     });
 
+    test('designs are approved automatically until the merchant turns it off', async ({ page }) => {
+      const approveDesigns = page.getByTestId('pdc-pod-approve_designs');
+      await expect(approveDesigns).toBeChecked();
+
+      await approveDesigns.uncheck();
+      await page.getByRole('button', { name: 'Save Settings' }).click();
+      await page.goto('/wp-admin/admin.php?page=pdc-pod&tab=product');
+      await expect(approveDesigns).not.toBeChecked();
+
+      // cleanup
+      await approveDesigns.check();
+      await page.getByRole('button', { name: 'Save Settings' }).click();
+      await page.goto('/wp-admin/admin.php?page=pdc-pod&tab=product');
+      await expect(approveDesigns).toBeChecked();
+    });
+
     test('both general and product settings can be saved together', async ({ page }) => {
       await setSettings(page, {
         apikey: 'combined_test_key',
