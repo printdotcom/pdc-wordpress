@@ -54,6 +54,7 @@ services:
     volumes:
       - wordpress_data:/var/www/html
       - ../:/var/www/html/wp-content/plugins/pdc-pod
+      - ./wpcli-php.ini:/usr/local/etc/php/conf.d/memory-limit.ini:ro
     working_dir: /var/www/html
     networks:
       - pdc

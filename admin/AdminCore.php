@@ -42,6 +42,14 @@ class AdminCore {
 	const AUTO_PURCHASE_HOOK = 'pdc_pod_auto_purchase_order';
 
 	/**
+	 * Longest Print.com order item number a webhook may name, ex. 6000012345-1.
+	 *
+	 * @since 1.6.1
+	 * @var int
+	 */
+	const MAX_ORDER_ITEM_NUMBER_LENGTH = 64;
+
+	/**
 	 * Print.com API client instance.
 	 *
 	 * @since 1.0.0
@@ -1086,7 +1094,7 @@ class AdminCore {
 	 *
 	 * @since 1.0.0
 	 * @param \WP_REST_Request $request The REST request.
-	 * @return void
+	 * @return void|\WP_Error
 	 */
 	public function pdc_order_webhook( \WP_REST_Request $request ) {
 		$body = json_decode( $request->get_body() );
@@ -1099,8 +1107,14 @@ class AdminCore {
 			)
 		);
 
+		if ( ! is_object( $body ) || ! isset( $body->event_type ) ) {
+			// Anyone can post here, so this is not an error of the shop and only a part of the body is kept.
+			Logger::log( 'webhook body is not a valid event', 'debug', array( 'body' => substr( $request->get_body(), 0, 500 ) ) );
+			return new \WP_Error( 'pdc_invalid_webhook', 'Invalid webhook body.', array( 'status' => 400 ) );
+		}
+
 		$event_type = $body->event_type;
-		$payload    = $body->payload;
+		$payload    = isset( $body->payload ) ? $body->payload : null;
 
 		if ( 'ORDER_STATUS_CHANGED' === $event_type ) {
 			if ( isset( $payload->status ) && 'ACCEPTEDBYSUPPLIER' === $payload->status ) {
@@ -1109,7 +1123,7 @@ class AdminCore {
 		}
 
 		if ( 'SHIPMENT_CREATED' === $event_type ) {
-			$this->on_webhook_shipped( $payload->order_item_number, $payload->tracking_code );
+			$this->on_webhook_shipped( $payload );
 		}
 	}
 
@@ -1121,33 +1135,142 @@ class AdminCore {
 	 * @return void
 	 */
 	private function on_webhook_in_production( $payload ) {
-		if ( ! isset( $payload->order_item_number ) ) {
-			Logger::log( 'expected order item number in webhook payload', 'error', array( 'payload' => $payload ) );
+		if ( ! $this->validate_webhook_payload( $payload ) ) {
 			return;
 		}
 
-		$pdc_order_item_number = $payload->order_item_number;
+		$found = $this->find_order_item( (string) $payload->order_item_number );
+		if ( null === $found ) {
+			return;
+		}
 
-		$order_item_id = $this->get_order_item_id_by_order_item_number( $pdc_order_item_number );
+		list( $order_item, $order ) = $found;
 
-		$order_item = new \WC_Order_Item_Product( $order_item_id );
 		$order_item->update_meta_data( $this->get_meta_key( 'order_item_status' ), 'production' );
 		$order_item->save();
 
-		$order = $order_item->get_order();
-		$note  = __( 'Item is being produced at Print.com.', 'pdc-pod' );
+		$note = __( 'Item is being produced at Print.com.', 'pdc-pod' );
 		$order->add_order_note( $note );
 		$order->save();
 	}
 
 	/**
-	 * Will attempt to retrieve a WC_Order_item by a Print.com Order Number
+	 * Marks an order item as shipped and stores the tracking URL when the webhook event is received.
 	 *
-	 * @param [type] $pdc_order_item_number ex. 6000012345-1
-	 * @return WC_Order_Item_Product
+	 * @since 1.0.0
+	 * @param object $payload The body of the webhook.
+	 * @return void
 	 */
+	private function on_webhook_shipped( $payload ) {
+		if ( ! $this->validate_webhook_payload( $payload ) ) {
+			return;
+		}
+
+		$found = $this->find_order_item( (string) $payload->order_item_number );
+		if ( null === $found ) {
+			return;
+		}
+
+		list( $order_item, $order ) = $found;
+
+		$tracking_code = isset( $payload->tracking_code ) && is_string( $payload->tracking_code )
+			? sanitize_text_field( $payload->tracking_code )
+			: '';
+
+		$order_item->update_meta_data( $this->get_meta_key( 'order_item_tnt_url' ), $tracking_code );
+		$order_item->update_meta_data( $this->get_meta_key( 'order_item_status' ), 'shipped' );
+		$order_item->save();
+
+		$order->add_order_note( $this->get_shipped_note( $tracking_code ) );
+		$order->save();
+	}
+
 	/**
-	 * Retrieves a WC_Order_Item_Product by Print.com order item number.
+	 * Builds the order note for a shipped item.
+	 * The track & trace code is optional, and only becomes a link when it is a web address.
+	 *
+	 * @since 1.6.1
+	 * @param string $tracking_code Track & trace code or URL from the webhook, may be empty.
+	 * @return string
+	 */
+	private function get_shipped_note( string $tracking_code ) {
+		if ( '' === $tracking_code ) {
+			return __( 'Item has been shipped by Print.com.', 'pdc-pod' );
+		}
+
+		if ( ! preg_match( '#^https?://#i', $tracking_code ) ) {
+			return sprintf(
+				// translators: placeholder is the track & trace code.
+				__( 'Item has been shipped by Print.com. Track & Trace code: %s.', 'pdc-pod' ),
+				esc_html( $tracking_code )
+			);
+		}
+
+		return sprintf(
+			// translators: placeholder is a URL to the track & trace page.
+			__( 'Item has been shipped by Print.com. Track & Trace code: <a href="%1$s">%2$s</a>.', 'pdc-pod' ),
+			esc_url( $tracking_code ),
+			esc_html( $tracking_code )
+		);
+	}
+
+	/**
+	 * Checks that a webhook payload names the order item it is about.
+	 * Logs when it does not.
+	 *
+	 * @since 1.6.1
+	 * @param mixed $payload The payload of the webhook event.
+	 * @return bool
+	 */
+	private function validate_webhook_payload( $payload ) {
+		$order_item_number = is_object( $payload ) && isset( $payload->order_item_number ) ? $payload->order_item_number : null;
+
+		$is_valid = ( is_string( $order_item_number ) || is_int( $order_item_number ) )
+			&& '' !== (string) $order_item_number
+			&& strlen( (string) $order_item_number ) <= self::MAX_ORDER_ITEM_NUMBER_LENGTH;
+
+		if ( ! $is_valid ) {
+			// The payload is left out of the log, anyone can post here and it can be of any size.
+			Logger::log( 'expected order item number in webhook payload', 'error' );
+		}
+
+		return $is_valid;
+	}
+
+	/**
+	 * Finds the order item and its order by Print.com order item number.
+	 * Logs and returns null when this shop does not know the order item.
+	 *
+	 * @since 1.6.1
+	 * @param string $order_item_number Print.com order item number, ex. 6000012345-1.
+	 * @return array{0: \WC_Order_Item_Product, 1: \WC_Order}|null
+	 */
+	private function find_order_item( string $order_item_number ) {
+		$order_item_id = $this->get_order_item_id_by_order_item_number( $order_item_number );
+		if ( empty( $order_item_id ) ) {
+			Logger::log( 'no order item found for order item number', 'error', array( 'order_item_number' => $order_item_number ) );
+			return null;
+		}
+
+		$order_item = new \WC_Order_Item_Product( $order_item_id );
+		$order      = $order_item->get_order();
+		if ( ! $order ) {
+			Logger::log(
+				'no order found for order item',
+				'error',
+				array(
+					'order_item_id'     => $order_item_id,
+					'order_item_number' => $order_item_number,
+				)
+			);
+			return null;
+		}
+
+		return array( $order_item, $order );
+	}
+
+	/**
+	 * Retrieves a WC_Order_Item_Product ID by Print.com order item number.
 	 * We have to do this by direct query as WooCommerce does not expose
 	 * a possiblity to get an order item by a meta key.
 	 *
@@ -1158,56 +1281,26 @@ class AdminCore {
 	private function get_order_item_id_by_order_item_number( $pdc_order_item_number ) {
 		global $wpdb;
 
-		$results = wp_cache_get( $this->get_meta_key( 'order_item_number' ), $pdc_order_item_number );
-		if ( empty( $results ) ) {
-			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery
-			$results = $wpdb->get_results(
-				$wpdb->prepare(
-					"
-					SELECT im.order_item_id 
-					FROM {$wpdb->prefix}woocommerce_order_items AS i
-					JOIN {$wpdb->prefix}woocommerce_order_itemmeta AS im ON i.order_item_id = im.order_item_id
-					WHERE im.meta_key = %s AND im.meta_value = %s
-					",
-					$this->get_meta_key( 'order_item_number' ),
-					$pdc_order_item_number
-				)
-			);
-			wp_cache_set( $results, $results );
-		}
+		// Not cached: a webhook looks an item up once, and a cached ID would outlive a deleted item.
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+		$results = $wpdb->get_results(
+			$wpdb->prepare(
+				"
+				SELECT im.order_item_id
+				FROM {$wpdb->prefix}woocommerce_order_items AS i
+				JOIN {$wpdb->prefix}woocommerce_order_itemmeta AS im ON i.order_item_id = im.order_item_id
+				WHERE im.meta_key = %s AND im.meta_value = %s
+				",
+				$this->get_meta_key( 'order_item_number' ),
+				$pdc_order_item_number
+			)
+		);
 
 		if ( empty( $results ) ) {
 			return null;
 		}
 
-		$result = $results[0];
-		return $result->order_item_id;
-	}
-
-	/**
-	 * Marks an order item as shipped and stores the tracking URL when the webhook event is received.
-	 *
-	 * @since 1.0.0
-	 * @param string $order_item_number Print.com order item number.
-	 * @param string $tracking_url      Tracking URL provided by Print.com.
-	 * @return void
-	 */
-	private function on_webhook_shipped( $order_item_number, $tracking_url ) {
-		$order_item_id = $this->get_order_item_id_by_order_item_number( $order_item_number );
-		$order_item    = new \WC_Order_Item_Product( $order_item_id );
-		$order_item->update_meta_data( $this->get_meta_key( 'order_item_tnt_url' ), $tracking_url );
-		$order_item->update_meta_data( $this->get_meta_key( 'order_item_status' ), 'shipped' );
-		$order_item->save();
-
-		$order = wc_get_order( $order_item->wp_order_id );
-		$note  = sprintf(
-			// translators: placeholder is a URL to the track & trace page.
-			__( 'Item has been shipped by Print.com. Track & Trace code: <a href="%1$s">%2$s</a>.', 'pdc-pod' ),
-			$tracking_url,
-			$tracking_url,
-		);
-		$order->add_order_note( $note );
-		$order->save();
+		return (int) $results[0]->order_item_id;
 	}
 
 	/**
