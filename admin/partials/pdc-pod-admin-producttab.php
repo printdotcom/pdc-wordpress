@@ -20,6 +20,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  * @var string $pdc_pod_sku
  * @var string $pdc_pod_preset_id
  * @var string $preset_input_name
+ * @var string $pdc_pod_approve_design
  * @var array<PdcPod\Admin\PrintDotCom\Product> $pdc_products
  * @var array<PdcPod\Admin\PrintDotCom\Preset> $pdc_pod_presets_for_sku
  */
@@ -60,5 +61,17 @@ if ( ! defined( 'ABSPATH' ) ) {
 		 */
 		require_once __DIR__ . '/html-input-mediaupload.php';
 		?>
+		<p class="form-field">
+			<label for="pdc-approve-design"><?php esc_html_e( 'Design approval', 'pdc-pod' ); ?></label>
+			<select
+				id="pdc-approve-design"
+				data-testid="pdc-approve-design"
+				name="<?php echo esc_attr( $this->get_meta_key( 'approve_design' ) ); ?>">
+				<option value="" <?php selected( $pdc_pod_approve_design, '' ); ?>><?php esc_html_e( 'Use global default', 'pdc-pod' ); ?></option>
+				<option value="auto" <?php selected( $pdc_pod_approve_design, 'auto' ); ?>><?php esc_html_e( 'Approve automatically', 'pdc-pod' ); ?></option>
+				<option value="manual" <?php selected( $pdc_pod_approve_design, 'manual' ); ?>><?php esc_html_e( 'Require manual approval', 'pdc-pod' ); ?></option>
+			</select>
+			<span class="description"><?php esc_html_e( 'With manual approval, you have to approve the design in the Print.com environment before production starts. Applies to all variations.', 'pdc-pod' ); ?></span>
+		</p>
 	</div>
 </div>

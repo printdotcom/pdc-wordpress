@@ -181,13 +181,16 @@ class AdminCore {
 				'sanitize_callback' => array( $this, 'sanitize_env' ),
 			)
 		);
-		// Product configuration: array of options; currently supports a boolean flag.
+		// Product configuration: array of boolean flags.
 		register_setting(
 			PDC_POD_NAME . '-product-options',
 			PDC_POD_NAME . '-product',
 			array(
 				'type'              => 'array',
-				'default'           => array( 'use_preset_copies' => false ),
+				'default'           => array(
+					'use_preset_copies' => false,
+					'approve_designs'   => true,
+				),
 				'sanitize_callback' => array( $this, 'sanitize_product' ),
 			)
 		);
@@ -267,6 +270,14 @@ class AdminCore {
 			$raw_value = sanitize_url( wp_unslash( $_POST[ $key_pdf_url ] ) );
 			$sanitized = is_array( $raw_value ) ? array_map( 'sanitize_url', $raw_value ) : sanitize_text_field( $raw_value );
 			update_post_meta( $post_id, $key_pdf_url, $sanitized );
+		}
+
+		$key_approve_design = $this->get_meta_key( 'approve_design' );
+		if ( isset( $_POST[ $key_approve_design ] ) ) {
+			$raw_value = sanitize_key( wp_unslash( $_POST[ $key_approve_design ] ) );
+			// An empty value means the product follows the global setting.
+			$sanitized = in_array( $raw_value, array( 'auto', 'manual' ), true ) ? $raw_value : '';
+			update_post_meta( $post_id, $key_approve_design, $sanitized );
 		}
 	}
 
@@ -351,6 +362,47 @@ class AdminCore {
 	}
 
 	/**
+	 * Decides whether the design of an order item is approved automatically.
+	 *
+	 * The first layer with an opinion wins: the product override, then the
+	 * global setting. The override lives on the product only, so variations
+	 * follow their parent.
+	 *
+	 * @since 1.7.0
+	 *
+	 * @param \WC_Order_Item_Product $order_item The WooCommerce order item.
+	 * @return bool True to approve automatically, false to require manual approval.
+	 */
+	public function should_approve_design( $order_item ) {
+		// For a variation this is the ID of the parent product.
+		$product_id = $order_item->get_product_id();
+		$override   = $product_id ? get_post_meta( $product_id, $this->get_meta_key( 'approve_design' ), true ) : '';
+
+		if ( 'auto' === $override ) {
+			return true;
+		}
+		if ( 'manual' === $override ) {
+			return false;
+		}
+
+		return $this->is_approve_designs_enabled();
+	}
+
+	/**
+	 * Reads the global setting for approving designs automatically.
+	 *
+	 * Defaults to true, also when the stored option predates this setting.
+	 *
+	 * @since 1.7.0
+	 * @return bool
+	 */
+	public function is_approve_designs_enabled() {
+		$config = get_option( PDC_POD_NAME . '-product' );
+
+		return isset( $config['approve_designs'] ) ? (bool) $config['approve_designs'] : true;
+	}
+
+	/**
 	 * Registers order metaboxes for various WooCommerce screens.
 	 *
 	 * @since 1.0.0
@@ -392,6 +444,8 @@ class AdminCore {
 		$pdc_pod_preset_id    = get_post_meta( $post->ID, $this->get_meta_key( 'preset_id' ), true );
 		$pdc_pod_preset_title = get_post_meta( $post->ID, $this->get_meta_key( 'preset_title' ), true );
 		$preset_input_name    = $this->get_meta_key( 'preset_id' );
+
+		$pdc_pod_approve_design = get_post_meta( $post->ID, $this->get_meta_key( 'approve_design' ), true );
 
 		$pdc_pod_presets_for_sku = array();
 		if ( ! empty( $pdc_pod_sku ) ) {
@@ -459,6 +513,8 @@ class AdminCore {
 	 *
 	 * Currently supports:
 	 * - use_preset_copies: bool. Checkbox style input.
+	 * - approve_designs: bool. The form posts an explicit 0 when unchecked, a
+	 *   missing value keeps the default of true.
 	 *
 	 * @since 1.0.0
 	 *
@@ -466,9 +522,13 @@ class AdminCore {
 	 * @return array Sanitized configuration array.
 	 */
 	public function sanitize_product( $value ) {
-		$sanitized = array( 'use_preset_copies' => false );
+		$sanitized = array(
+			'use_preset_copies' => false,
+			'approve_designs'   => true,
+		);
 		if ( is_array( $value ) ) {
 			$sanitized['use_preset_copies'] = ! empty( $value['use_preset_copies'] ) ? (bool) intval( $value['use_preset_copies'] ) : false;
+			$sanitized['approve_designs']   = isset( $value['approve_designs'] ) ? (bool) intval( $value['approve_designs'] ) : true;
 		}
 		return $sanitized;
 	}
@@ -854,6 +914,7 @@ class AdminCore {
 				'order_item'        => $order_item,
 				'pdc_pod_preset_id' => $pdc_pod_preset_id,
 				'pdc_pod_pdf_url'   => $pdc_pod_pdf_url,
+				'approve_design'    => $this->should_approve_design( $order_item ),
 			);
 		}
 
@@ -1419,6 +1480,7 @@ class AdminCore {
 			'order_item'        => $order_item,
 			'pdc_pod_preset_id' => $pdc_pod_preset_id,
 			'pdc_pod_pdf_url'   => $pdc_pod_pdf_url,
+			'approve_design'    => $this->should_approve_design( $order_item ),
 		);
 
 		$result = $this->pdc_client->purchase_order_items( $order, array( $item ), $pdc_product_config );
