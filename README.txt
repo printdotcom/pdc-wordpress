@@ -4,7 +4,7 @@ Donate link: https://print.com
 Tags: woocommerce
 Requires at least: 3.4
 Tested up to: 7.2
-Stable tag: 1.6.0
+Stable tag: 1.7.0
 License: GPLv2 or later
 License URI: http://www.gnu.org/licenses/gpl-2.0.html
 
@@ -39,6 +39,14 @@ Unfortunately we cannot store prices as they change every week. This might be a 
 We have a more information in our knowledge base at https://knowledge.print.com/nl/helpcenter/solutions#print-on-demand-plugin-woocommerce.
 
 == Changelog ==
+
+= 1.7.0 =
+
+* feat: setting to approve designs automatically or manually at Print.com, with an override per product
+* fix: shipment webhook no longer fails with a server error, the order note with the track & trace code is added again
+* fix: a webhook for an unknown order item is logged and ignored instead of failing with a server error
+* fix: a webhook body that is not an event is rejected
+* fix: the track & trace code in the order note is escaped, and only becomes a link when it is a web address
 
 = 1.6.0 =
 
